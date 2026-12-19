@@ -35,6 +35,8 @@ Open the KOReader menu → **Tools** (the wrench) → **More tools** → **Ghost
 - **How long to record?** If you get ghosts every few minutes, 10 minutes is enough. If they come and go, choose 1 hour or overnight (keep it charging).
 - **To stop a recording or the tap test early:** press and hold anywhere for 3 seconds, then lift.
 - **After setup:** use the device for a day. If ghosts still get through, use **Record more ghosts**: it adds to your earlier recordings and suggests an updated filter.
+- **Areas a recording missed:** if a new suggestion would drop an area your current filter still uses, setup outlines it on the map, tells you how many ghosts it blocked and when the last one was, and asks whether to keep it.
+- **Low battery makes ghosts much worse.** On the test Kindle, the panel produced over 1,000 ghosts in 10 minutes at about 15% battery. Recording while charging catches the steady ones; areas that only act up on low battery may need **Keep**.
 
 ### Menu
 
@@ -64,7 +66,7 @@ If your screen doesn't report touch size, the size rules are switched off automa
 
 - If anything in the plugin goes wrong, it turns itself off for the rest of the session and your touchscreen works exactly as without it. The menu shows **Turned itself off after an error**.
 - It only writes inside KOReader's `settings` folder:
-  - `ghostfilter.lua`: the filter and undo history
+  - `ghostfilter.lua`: the filter, undo history and how many ghosts each area has blocked
   - `ghostfilter_ghosts.txt`, `ghostfilter_taps.txt`: recordings (positions, sizes and durations of touches only)
 - If you had an older single-file ghost filter patch in `koreader/patches/`, the menu offers to turn it off, so the two don't both filter.
 - **Uninstall:** delete `koreader/plugins/ghostfilter.koplugin` and the `ghostfilter*` files in `koreader/settings/`.

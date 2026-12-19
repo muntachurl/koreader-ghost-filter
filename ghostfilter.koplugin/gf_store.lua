@@ -1,6 +1,6 @@
 --[[
 Where the plugin keeps things, all inside KOReader's settings folder:
-  ghostfilter.lua         config + undo history (LuaSettings)
+  ghostfilter.lua         config, undo history, per-area hit counts (LuaSettings)
   ghostfilter_ghosts.txt  contacts recorded with hands off the screen
   ghostfilter_taps.txt    contacts from the guided tap test
 Recording files hold one contact per line: "x y major dur_ms frames span".
@@ -21,6 +21,10 @@ function Store.path(name) return dir() .. "/ghostfilter" .. name end
 function Store.settings()
     if not Store._settings then
         Store._settings = LuaSettings:open(Store.path(".lua"))
+        if not Store._settings:readSetting("hits_since") then
+            Store._settings:saveSetting("hits_since", os.time())
+            Store._settings:flush()
+        end
     end
     return Store._settings
 end
@@ -72,6 +76,43 @@ function Store.setEnabled(on)
     cfg.enabled = on and true or false
     Store.settings():saveSetting("config", cfg)
     Store.settings():flush()
+end
+
+-- Per-area hit counts ---------------------------------------------------------
+-- How many ghosts each filter area has blocked, so setup can tell whether an
+-- area it is about to drop is still doing something. Keyed by the area's rect.
+
+function Store.zoneKey(z)
+    return string.format("%d,%d,%d,%d", z.x1, z.y1, z.x2, z.y2)
+end
+
+function Store.hits()
+    if not Store._hits then
+        Store._hits = Store.settings():readSetting("zone_hits") or {}
+    end
+    return Store._hits
+end
+
+--- When counting started (first time the plugin ran).
+function Store.hitsSince()
+    return Store.settings():readSetting("hits_since")
+end
+
+function Store.noteHit(z, now)
+    local hits = Store.hits()
+    local k = Store.zoneKey(z)
+    local e = hits[k] or { n = 0 }
+    e.n = e.n + 1
+    e.last = now
+    hits[k] = e
+    Store._hits_dirty = true
+end
+
+function Store.flushHits()
+    if not Store._hits_dirty then return end
+    Store.settings():saveSetting("zone_hits", Store._hits)
+    Store.settings():flush()
+    Store._hits_dirty = false
 end
 
 -- Recordings ---------------------------------------------------------------

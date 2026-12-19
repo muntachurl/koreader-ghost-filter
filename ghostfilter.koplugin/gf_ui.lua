@@ -15,6 +15,7 @@ local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local MultiConfirmBox = require("ui/widget/multiconfirmbox")
 local PluginShare = require("pluginshare")
 local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -276,7 +277,11 @@ end
 function HeatMap:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local sx, sy = self.width / Screen:getWidth(), self.height / Screen:getHeight()
+    local nw, nh = UI.nativeSize()
     local function pt(nx, ny)
+        -- areas may extend past the screen edge; keep the drawing inside the map
+        nx = math.max(0, math.min(nw - 1, nx))
+        ny = math.max(0, math.min(nh - 1, ny))
         local vx, vy = toView(nx, ny)
         return x + math.floor(vx * sx), y + math.floor(vy * sy)
     end
@@ -286,6 +291,14 @@ function HeatMap:paintTo(bb, x, y)
         local bx, by = pt(z.x2, z.y2)
         local color = z.min_major == Rules.BLOCK and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_LIGHT_GRAY
         bb:paintRect(math.min(ax, bx), math.min(ay, by), math.max(2, math.abs(bx - ax)), math.max(2, math.abs(by - ay)), color)
+    end
+    -- areas of the current filter that this suggestion would drop: outlined
+    for _, z in ipairs(self.dropped or {}) do
+        local ax, ay = pt(z.x1, z.y1)
+        local bx, by = pt(z.x2, z.y2)
+        local rx, ry = math.min(ax, bx), math.min(ay, by)
+        local rw, rh = math.max(6, math.abs(bx - ax)), math.max(6, math.abs(by - ay))
+        bb:paintBorder(rx - 2, ry - 2, rw + 4, rh + 4, 2, Blitbuffer.COLOR_BLACK)
     end
     for _, c in ipairs(self.taps) do
         if c.x then
@@ -340,6 +353,13 @@ function Results:init()
     table.insert(lines, T(_("Rules: %1, size limit %2, shortest touch %3 ms."),
         T(N_("1 zone", "%1 zones", nz), nz), cfg.min_major > 0 and cfg.min_major or _("off"), cfg.min_duration_ms))
     for _, n in ipairs(self.notes or {}) do table.insert(lines, noteText(n)) end
+    local nd = #(self.dropped or {})
+    if nd > 0 then
+        table.insert(lines, T(N_("Your current filter has 1 more area that this recording didn't find ghosts in (outlined). You'll choose whether to keep it.",
+                                 "Your current filter has %1 more areas that this recording didn't find ghosts in (outlined). You'll choose whether to keep them.", nd), nd))
+    end
+    local legend = _("■ ghost   □ your tap   dark grey = blocked   light grey = stricter size")
+    if nd > 0 then legend = legend .. "   " .. _("outline = current area not in this suggestion") end
 
     local buttons = {}
     if self.on_apply then
@@ -357,9 +377,10 @@ function Results:init()
                 align = "center",
                 TextWidget:new{ text = self.title or _("Suggested filter"), face = Font:getFace("tfont", 24), bold = true },
                 VerticalSpan:new{ width = Size.span.vertical_large },
-                HeatMap:new{ width = map_w, height = map_h, config = cfg, ghosts = self.ghosts, taps = self.taps },
+                HeatMap:new{ width = map_w, height = map_h, config = cfg, ghosts = self.ghosts, taps = self.taps,
+                             dropped = self.dropped },
                 VerticalSpan:new{ width = Size.span.vertical_default },
-                TextBoxWidget:new{ text = _("■ ghost   □ your tap   dark grey = blocked   light grey = stricter size"), face = Font:getFace("cfont", 16),
+                TextBoxWidget:new{ text = legend, face = Font:getFace("cfont", 16),
                                    width = w, alignment = "center" },
                 VerticalSpan:new{ width = Size.span.vertical_large },
                 TextBoxWidget:new{ text = table.concat(lines, "\n"), face = Font:getFace("cfont", 19), width = w },
@@ -380,16 +401,72 @@ end
 
 -- Flows --------------------------------------------------------------------------
 
+local function ago(t)
+    local d = os.time() - t
+    if d < 90 then return _("just now") end
+    if d < 90 * 60 then return T(_("%1 minutes ago"), math.floor(d / 60 + 0.5)) end
+    if d < 36 * 3600 then return T(_("%1 hours ago"), math.floor(d / 3600 + 0.5)) end
+    return T(_("%1 days ago"), math.floor(d / 86400 + 0.5))
+end
+
+-- Plain-words position of an area, plus what it has done since counting began.
+function UI.describeZone(z)
+    local w, h = UI.nativeSize()
+    local where
+    local down = math.floor((math.max(0, z.y1) + math.min(h, z.y2)) / 2 * 100 / h + 0.5)
+    if z.x1 <= 0 and z.x2 >= w - 1 then
+        where = T(_("Strip across the screen, %1% of the way down"), down)
+    else
+        local across = math.floor((z.x1 + z.x2) / 2 * 100 / w + 0.5)
+        where = T(_("Area %1% across, %2% down"), across, down)
+    end
+    local e = Store.hits()[Store.zoneKey(z)]
+    local did
+    if e and e.n > 0 then
+        did = T(N_("blocked 1 ghost, last one %2", "blocked %1 ghosts, last one %2", e.n), e.n, ago(e.last))
+    else
+        did = T(_("no ghosts blocked here since %1"), os.date("%d %b", Store.hitsSince() or os.time()))
+    end
+    return where .. ": " .. did
+end
+
+--- Ask whether to keep areas the new config would drop, then call done(cfg).
+local function askAboutDropped(new_cfg, dropped, ghosts, taps, done)
+    local kept_cfg = Analyze.withZones(new_cfg, dropped)
+    local items = {}
+    for _, z in ipairs(dropped) do table.insert(items, "• " .. UI.describeZone(z)) end
+    local n = #dropped
+    local text = T(N_("Your current filter has 1 area this recording didn't find ghosts in:\n\n%2\n\nShort recordings can miss ghosts that only appear now and then. Keep this area in the new filter?",
+                      "Your current filter has %1 areas this recording didn't find ghosts in:\n\n%2\n\nShort recordings can miss ghosts that only appear now and then. Keep these areas in the new filter?", n),
+        n, table.concat(items, "\n"))
+    if #taps > 0 then
+        local ev = Analyze.evaluate(kept_cfg, ghosts, taps)
+        text = text .. "\n\n" .. T(_("Keeping would block %1 of your %2 test taps."), ev.taps_blocked, ev.taps)
+    end
+    UIManager:show(MultiConfirmBox:new{
+        text = text,
+        choice1_text = _("Remove"),
+        choice1_callback = function() done(new_cfg) end,
+        choice2_text = _("Keep"),
+        choice2_callback = function() done(kept_cfg) end,
+    })
+end
+
 --- Analyse everything recorded so far and offer to apply it.
 function UI.review(on_applied)
     local ghosts, taps = Store.load("ghosts"), Store.load("taps")
     local w, h = UI.nativeSize()
     local r = Analyze.suggest(ghosts, taps, w, h)
+    local dropped = Store.isSetUp() and Analyze.droppedZones(Store.config(), r.config) or {}
+    local function apply(cfg)
+        Store.setConfig(cfg, "wizard")
+        if on_applied then on_applied() end
+    end
     UI.showResults{
-        config = r.config, stats = r.stats, notes = r.notes, ghosts = ghosts, taps = taps,
+        config = r.config, stats = r.stats, notes = r.notes, ghosts = ghosts, taps = taps, dropped = dropped,
         on_apply = function()
-            Store.setConfig(r.config, "wizard")
-            if on_applied then on_applied() end
+            if #dropped == 0 then return apply(r.config) end
+            askAboutDropped(r.config, dropped, ghosts, taps, apply)
         end,
     }
 end

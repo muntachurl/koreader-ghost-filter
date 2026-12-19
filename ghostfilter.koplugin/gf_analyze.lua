@@ -211,6 +211,45 @@ function Analyze.suggest(ghosts, taps, w, h)
     return { config = cfg, stats = stats, notes = notes }
 end
 
+local function rectArea(z)
+    return math.max(1, z.x2 - z.x1) * math.max(1, z.y2 - z.y1)
+end
+
+local function overlap(a, b)
+    local w = math.min(a.x2, b.x2) - math.max(a.x1, b.x1)
+    local h = math.min(a.y2, b.y2) - math.max(a.y1, b.y1)
+    if w <= 0 or h <= 0 then return 0 end
+    return w * h
+end
+
+--- Areas of the current config that a new config would no longer cover.
+-- An old area counts as covered when at least half of it lies inside one new area.
+function Analyze.droppedZones(old_cfg, new_cfg)
+    local dropped = {}
+    for _, oz in ipairs((old_cfg and old_cfg.zones) or {}) do
+        local best = 0
+        for _, nz in ipairs(new_cfg.zones or {}) do
+            best = math.max(best, overlap(oz, nz))
+        end
+        if best < rectArea(oz) * 0.5 then
+            table.insert(dropped, { x1 = oz.x1, y1 = oz.y1, x2 = oz.x2, y2 = oz.y2, min_major = oz.min_major })
+        end
+    end
+    return dropped
+end
+
+--- A copy of cfg with extra areas added.
+function Analyze.withZones(cfg, extra)
+    local out = {}
+    for k, v in pairs(cfg) do out[k] = v end
+    out.zones = {}
+    for _, z in ipairs(cfg.zones or {}) do table.insert(out.zones, z) end
+    for _, z in ipairs(extra) do
+        table.insert(out.zones, { x1 = z.x1, y1 = z.y1, x2 = z.x2, y2 = z.y2, min_major = z.min_major })
+    end
+    return out
+end
+
 --- How well would a config do on these recordings?
 function Analyze.evaluate(cfg, ghosts, taps)
     return {

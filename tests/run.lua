@@ -130,6 +130,17 @@ check("capture swallows everything", count("3:39:30") == 0)
 check("capture reports the contact", #contacts == 1 and contacts[1].x == 300 and contacts[1].major == 80 and contacts[1].dur_ms == 150)
 Filter.mode = "filter"
 
+-- on_blocked hook: called for ghosts in filter mode only -----------------------------------
+local blocked_seen = {}
+Filter.on_blocked = function(c) table.insert(blocked_seen, c) end
+down(0, 32, 300, 500, 90, 920, 0); up(0, 920, 100000)      -- in a block zone
+down(0, 33, 300, 900, 60, 921, 0); up(0, 921, 100000)      -- real tap
+Filter.mode = "capture"
+down(0, 34, 300, 500, 90, 922, 0); up(0, 922, 100000)      -- capture: not reported as blocked
+Filter.mode = "filter"
+check("on_blocked: one call, for the ghost", #blocked_seen == 1 and blocked_seen[1].y == 500 and blocked_seen[1].verdict == "zone")
+Filter.on_blocked = nil
+
 -- Disabled config passes straight through ------------------------------------------------
 fed = {}
 cfg.enabled = false
@@ -210,6 +221,27 @@ check("real data: band is thin", band and band.y2 - band.y1 <= 40)
 check("real data: no other zones", #rr.config.zones == 1)
 check("real data: blocks nearly all ghosts", rr.stats.ghosts_blocked >= #real - 1)
 check("real data: blocks no real taps", rr.stats.taps_blocked == 0)
+
+-- Dropped areas: what the current filter covers that a suggestion doesn't --------------------
+local old = { zones = {
+    { x1 = 0, y1 = 475, x2 = 1072, y2 = 515, min_major = "block" },
+    { x1 = 0, y1 = 1125, x2 = 1072, y2 = 1175, min_major = "block" },
+    { x1 = 0, y1 = 722, x2 = 1072, y2 = 742, min_major = 40 },
+} }
+local new = { enabled = true, min_major = 13, min_duration_ms = 30, zones = {
+    { x1 = 0, y1 = 720, x2 = 1072, y2 = 747, min_major = "block" },   -- covers the 722-742 strip
+    { x1 = 0, y1 = 490, x2 = 600, y2 = 500, min_major = "block" },    -- only a sliver of 475-515
+} }
+local dz = Analyze.droppedZones(old, new)
+check("dropped: strip covered by a new band is not dropped", #dz == 2)
+check("dropped: barely-overlapping strip counts as dropped", dz[1] and dz[1].y1 == 475)
+check("dropped: missing strip is dropped, rule kept", dz[2] and dz[2].y1 == 1125 and dz[2].min_major == "block")
+check("dropped: nothing dropped from an empty config", #Analyze.droppedZones({ zones = {} }, new) == 0)
+check("dropped: nil config handled", #Analyze.droppedZones(nil, new) == 0)
+local merged = Analyze.withZones(new, dz)
+check("keep: merged config has old and new areas", #merged.zones == 4 and merged.min_major == 13)
+check("keep: original suggestion untouched", #new.zones == 2)
+check("keep: kept strip blocks ghosts there", Rules.classify(merged, { x = 500, y = 1150, major = 80, dur_ms = 100 }) == "zone")
 
 print(string.format("%d passed, %d failed", passes, fails))
 os.exit(fails == 0 and 0 or 1)

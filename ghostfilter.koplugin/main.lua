@@ -48,6 +48,25 @@ if not Filter.installed and not Filter.install_attempted and Device:isTouchDevic
     Filter.install_ok, Filter.install_why = Filter.install(Device.input, UIManager, Store.config)
 end
 
+-- Count, per filter area, the ghosts it blocks (saved every few minutes and
+-- whenever KOReader saves its settings). Setup uses this before dropping an area.
+local hits_flush_scheduled = false
+Filter.on_blocked = function(c)
+    if not c.x or not c.y then return end
+    for _, z in ipairs(Store.config().zones or {}) do
+        if c.x >= z.x1 and c.x <= z.x2 and c.y >= z.y1 and c.y <= z.y2 then
+            Store.noteHit(z, os.time())
+        end
+    end
+    if not hits_flush_scheduled then
+        hits_flush_scheduled = true
+        UIManager:scheduleIn(300, function()
+            hits_flush_scheduled = false
+            Store.flushHits()
+        end)
+    end
+end
+
 local GhostFilter = WidgetContainer:extend{
     name = "ghostfilter",
     is_doc_only = false,
@@ -56,6 +75,10 @@ local GhostFilter = WidgetContainer:extend{
 function GhostFilter:init()
     self.ui.menu:registerToMainMenu(self)
     self:startDevCommands()
+end
+
+function GhostFilter:onFlushSettings()
+    Store.flushHits()
 end
 
 function GhostFilter:statusText()

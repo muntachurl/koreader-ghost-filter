@@ -23,6 +23,7 @@ local Filter = {
     last_error = nil,
     mode = "filter",
     listener = nil,       -- function(contact) called when a contact lifts
+    on_blocked = nil,     -- function(contact) called for each ghost blocked in "filter" mode
     log_contacts = true,  -- one crash.log line per contact
     counters = { passed = 0, blocked = 0 },
 }
@@ -129,6 +130,10 @@ function Filter.install(input, UIManager, getConfig)
         if Filter.listener then
             local ok2, err = pcall(Filter.listener, c)
             if not ok2 then log("listener error:", err) end
+        end
+        if Filter.on_blocked and c.verdict and Filter.mode == "filter" then
+            local ok2, err = pcall(Filter.on_blocked, c)
+            if not ok2 then log("on_blocked error:", err) end
         end
     end
 
